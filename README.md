@@ -1,3 +1,7 @@
+<!-- cowlsly-labs-animated-banner -->
+<p align="center"><img src="https://raw.githubusercontent.com/Cowlsly-Labs/cowlsly-labs-public-repository-template/2a9259e60701f29ac5de0f76a48f8a133aa2ba2c/assets/branding/animations/cowlsly-labs-beach-trio.gif" width="540" alt="Cowlsly Labs: Marla, Ussylia and Sascha on the beach" /></p>
+<!-- /cowlsly-labs-animated-banner -->
+
 # Image-Toolbox-MCP_By-Cowlsly
 
 An open-source Model Context Protocol (MCP) integration for Image Toolbox, enabling AI assistants to access image conversion, editing, compression, metadata, and batch-processing workflows. Developed by Cowlsly as an independent integration with attribution to the original project.
