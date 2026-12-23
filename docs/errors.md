@@ -27,3 +27,5 @@ Every failed tool call starts with a code in square brackets, then a sentence. T
 | `internal_error` | A bug. Nothing was overwritten. | Report it with the steps (no photos needed). |
 
 Warnings (not errors) appear in a result's `warnings` list, e.g. `lossy_reencode`, `upscale_skipped`, `frames_dropped`, `target_not_met`, `time_budget_reached`.
+
+AssetProof quality inspection returns `qa_limit` when a receipt exceeds the frame or pixel budget. Animated GIF, PNG and WebP edits return `animation_unsupported` before output creation.

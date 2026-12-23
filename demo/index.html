@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>AssetProof Studio · Alpha bench</title><link rel="stylesheet" href="style.css">
+<main><header>COWLSLY LABS</header><h1>AssetProof Studio</h1><p>Inspect a synthetic sprite against light and dark backgrounds. All processing stays in this browser.</p>
+<section><div><h2>Alpha bench</h2><label>Fixture <select id="fixture"><option value="cutout">Transparent cutout</option><option value="matte">Light edge matte</option><option value="opaque">Opaque background</option></select></label>
+<label>Preview background <select id="surface"><option value="dark">Dark</option><option value="light">Light</option></select></label></div>
+<canvas width="128" height="128" aria-label="Geometric emerald sprite sample"></canvas></section><h2>Pixel measurements</h2><output aria-live="polite"></output>
+<p>Light semi-transparent pixels can be intentional. Compare both backgrounds before deciding whether an edge needs repair.</p><footer>©2026 Cowlsly Labs</footer></main><script src="bench.js"></script></html>

@@ -135,7 +135,11 @@ class FuzzTests(_Dirs):
                         try:
                             result = call()
                         except EngineError as err:
-                            self.assertIn(err.code, FAILURE_CODES)
+                            if err.code == "animation_unsupported":
+                                self.assertIn(fmt, {"gif", "png", "webp"})
+                                self.assertNotEqual(op, "inspect")
+                            else:
+                                self.assertIn(err.code, FAILURE_CODES)
                             self.assertNotIn(str(self.base), err.message)
                             self.assertNotIn("secret", err.message)
                         else:

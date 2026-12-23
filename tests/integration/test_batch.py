@@ -94,13 +94,13 @@ class BatchToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             sorted(by_src), ["trip/a.jpg", "trip/b.png", "trip/c.webp", "trip/d.gif", "trip/e.jpg"]
         )
-        self.assertEqual((res["matched"], res["succeeded"], res["failed"]), (5, 4, 1))
+        self.assertEqual((res["matched"], res["succeeded"], res["failed"]), (5, 3, 2))
         self.assertEqual(res["not_run"], 0)
         self.assertIsNone(res["stopped_reason"])
         self.assertEqual(by_src["trip/e.jpg"]["status"], "failed")
         self.assertEqual(by_src["trip/e.jpg"]["error_code"], "unsupported_format")
         self.assertEqual(res["skipped"], [{"name": "sneaky.png", "reason": "symlink_rejected"}])
-        self.assertTrue(by_src["trip/d.gif"]["warnings"][0].startswith("frames_dropped"))
+        self.assertEqual(by_src["trip/d.gif"]["error_code"], "animation_unsupported")
         # EXIF orientation applied: 60x40 stored, 40x60 displayed.
         self.assertEqual((by_src["trip/a.jpg"]["width"], by_src["trip/a.jpg"]["height"]), (40, 60))
         self.assertEqual(progress, [(1, 5), (2, 5), (3, 5), (4, 5), (5, 5)])

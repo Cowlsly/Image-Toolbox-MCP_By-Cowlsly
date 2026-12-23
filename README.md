@@ -6,7 +6,7 @@
 
 An open-source Model Context Protocol (MCP) integration for Image Toolbox, enabling AI assistants to access image conversion, editing, compression, metadata, and batch-processing workflows. Developed by Cowlsly as an independent integration with attribution to the original project.
 
-> **Status: 0.9.0 pre-release.** Eleven tools: `image_inspect` (read-only), `image_convert` (JPEG/PNG/WebP), `image_resize`, `image_compress`, `image_rotate_flip`, `image_crop`, `image_adjust`, `image_watermark`, `image_recipe`, `image_tag` and `image_batch` (one operation on a whole folder, resumable). Waiting only on a real-phone install check before 1.0. See [roadmap.md](roadmap.md) and [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md).
+> **AssetProof Studio 0.10.0rc1** is a review candidate. See the [quick start, tool changes and compatibility matrix](docs/releases/assetproof-0.10.0rc1.md). Physical Android and client verification is pending.
 
 ## Attribution
 
@@ -34,7 +34,7 @@ You choose **one input folder**; the server can only read images inside it. Path
 
 Input formats: JPEG (incl. multi-picture MPO), PNG, WebP, GIF, TIFF, BMP — anything else is refused with `[unsupported_format]`. Security design and known limits: [`docs/threat-model.md`](docs/threat-model.md).
 
-Format limits: JPEG has no transparency (it is filled with white and a warning is returned); converting a JPEG to PNG/WebP does not bring back detail already lost; animated images are converted from their first frame only.
+Format limits: JPEG has no transparency (it is filled with white and a warning is returned); converting a JPEG to PNG/WebP does not bring back detail already lost; animated GIF, PNG and WebP edits are refused to preserve the original animation.
 
 Run it (an MCP client normally launches this for you):
 

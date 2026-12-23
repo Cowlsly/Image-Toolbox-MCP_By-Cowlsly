@@ -64,6 +64,16 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
             sorted(i["status"] for i in new_manifest["items"]), ["ok", "ok", "resumed", "resumed"]
         )
 
+    async def test_modified_output_is_redone_without_overwrite(self):
+        async with self.client() as c:
+            args, manifest = await self._first_run(c)
+            changed = self.out_dir / "p1.jpg"
+            changed.write_bytes(b"changed")
+            result = await c.call_tool("image_batch", {**args, "resume_from": manifest})
+            self.assertEqual(result.structured_content["resumed"], 3)
+            self.assertEqual(result.structured_content["succeeded"], 1)
+            self.assertEqual(changed.read_bytes(), b"changed")
+
     async def test_resume_refuses_other_operation_options_and_paths(self):
         async with self.client() as c:
             args, manifest = await self._first_run(c)

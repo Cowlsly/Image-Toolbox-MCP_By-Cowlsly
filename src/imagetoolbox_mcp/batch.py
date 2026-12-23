@@ -41,6 +41,7 @@ from .engine import (
     compress_image,
     convert_image,
     crop_image,
+    open_regular,
     resize_image,
     rotate_flip_image,
 )
@@ -325,9 +326,9 @@ def select_files(
     return sel
 
 
-def sha256_file(path: Path) -> str:
+def sha256_file(path: Path, limits: Limits = DEFAULT_LIMITS) -> str:
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
+    with open_regular(path, limits) as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
@@ -415,7 +416,13 @@ def load_resume(out: OutputDir, name: str, operation: str, opts: _Opts) -> dict[
     if st.st_size > MAX_MANIFEST_BYTES:
         raise EngineError("file_too_large", "The manifest is too large to resume from.")
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        with open_regular(
+            p, Limits(max_file_bytes=MAX_MANIFEST_BYTES, confine_to=str(out.path))
+        ) as fh:
+            raw = fh.read(MAX_MANIFEST_BYTES + 1)
+        if len(raw) > MAX_MANIFEST_BYTES:
+            raise EngineError("file_too_large", "The manifest exceeds the byte limit.")
+        data = json.loads(raw)
     except (OSError, ValueError):
         raise EngineError("invalid_argument", "The manifest is not valid JSON.") from None
     if not isinstance(data, dict) or data.get("tool") != "imagetoolbox-mcp":

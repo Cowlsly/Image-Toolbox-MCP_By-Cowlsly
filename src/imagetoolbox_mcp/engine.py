@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import io
 import os
 import stat
@@ -17,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import ExifTags, Image, ImageOps, UnidentifiedImageError
+
+from .quality import frame_metrics
 
 # Conservative defaults; callers may lower them, never raise them silently.
 MAX_FILE_BYTES = 64 * 1024 * 1024  # 64 MiB
@@ -148,7 +151,7 @@ def _is_link(name: str, dir_fd: int) -> bool:
 
 
 @contextlib.contextmanager
-def _open(p: Path, limits: Limits = DEFAULT_LIMITS):
+def open_regular(p: Path, limits: Limits = DEFAULT_LIMITS):
     """Open ``p`` race-safely and yield a Pillow image restricted to the allowed decoders.
 
     ``_check_regular_file`` looked at the path with ``lstat``; between that check and the
@@ -170,9 +173,12 @@ def _open(p: Path, limits: Limits = DEFAULT_LIMITS):
             raise EngineError("not_a_file", "The input is not a regular file.")
         if st.st_size > limits.max_file_bytes:
             raise EngineError("file_too_large", "The file grew past the size limit.")
-        # Only regular files reach Pillow. O_NONBLOCK has no effect on regular-file
-        # reads on POSIX, and Windows set_blocking accepts pipes only. Calling it
-        # here makes every valid image fail on Windows with a misleading decode error.
+        yield fh
+
+
+@contextlib.contextmanager
+def _open(p: Path, limits: Limits = DEFAULT_LIMITS):
+    with open_regular(p, limits) as fh:
         with Image.open(fh, formats=ALLOWED_INPUT_FORMATS) as im:
             yield im
 
@@ -191,7 +197,24 @@ def _decode_error(exc: BaseException) -> EngineError:
     return EngineError("decode_failed", "The image could not be decoded (corrupt or truncated?).")
 
 
-def inspect_image(path: str | os.PathLike[str], limits: Limits = DEFAULT_LIMITS) -> dict:
+@contextlib.contextmanager
+def _inspect_source(path, limits, quality_check):
+    if not quality_check:
+        with _open(path, limits) as im:
+            yield im, None
+        return
+    # A receipt must identify the very bytes decoded, even if a producer replaces its file.
+    with open_regular(path, limits) as fh:
+        data = fh.read(limits.max_file_bytes + 1)
+    if len(data) > limits.max_file_bytes:
+        raise EngineError("file_too_large", "Image exceeds the file budget.")
+    with Image.open(io.BytesIO(data), formats=ALLOWED_INPUT_FORMATS) as im:
+        yield im, hashlib.sha256(data).hexdigest()
+
+
+def inspect_image(
+    path: str | os.PathLike[str], limits: Limits = DEFAULT_LIMITS, *, quality_check: bool = False
+) -> dict:
     """Return format, dimensions, mode, alpha, size and a small set of safe EXIF fields.
 
     Never modifies the file. Never returns GPS or other location metadata.
@@ -199,7 +222,7 @@ def inspect_image(path: str | os.PathLike[str], limits: Limits = DEFAULT_LIMITS)
     p = Path(path)
     size = _check_regular_file(p, limits)
     try:
-        with _open(p, limits) as im:
+        with _inspect_source(p, limits, quality_check) as (im, digest):
             width, height = im.size
             if width * height > limits.max_pixels:
                 raise EngineError(
@@ -213,7 +236,7 @@ def inspect_image(path: str | os.PathLike[str], limits: Limits = DEFAULT_LIMITS)
                 if name in SAFE_EXIF_TAGS:
                     safe_exif[name] = value if isinstance(value, (int, str)) else str(value)
             has_gps = ExifTags.IFD.GPSInfo in exif
-            return {
+            result = {
                 "format": im.format,
                 "width": width,
                 "height": height,
@@ -225,6 +248,34 @@ def inspect_image(path: str | os.PathLike[str], limits: Limits = DEFAULT_LIMITS)
                 "exif": safe_exif,
                 "has_gps_metadata": has_gps,
             }
+            if quality_check:
+                frames = result["frames"]
+                if frames > 256:
+                    raise EngineError("qa_limit", "Quality inspection supports at most 256 frames.")
+                metrics = []
+                budget = min(limits.max_pixels, 8_000_000)
+                loop = im.info.get("loop")
+                for index in range(frames):
+                    im.seek(index)
+                    budget -= im.width * im.height
+                    if budget < 0:
+                        raise EngineError(
+                            "qa_limit", "Quality inspection exceeds its pixel budget."
+                        )
+                    metrics.append(frame_metrics(im))
+                result["qa_receipt"] = {
+                    "schema": "assetproof.qa.v1",
+                    "source_sha256": digest,
+                    "format": result["format"],
+                    "frame_count": frames,
+                    "loop": loop,
+                    "consistent_canvas": all(m["size"] == metrics[0]["size"] for m in metrics),
+                    "consistent_bounds": all(
+                        m["visible_bounds"] == metrics[0]["visible_bounds"] for m in metrics
+                    ),
+                    "frames": metrics,
+                }
+            return result
     except EngineError:
         raise
     except (*_DECODE_ERRORS, Image.DecompressionBombError, MemoryError) as exc:
@@ -294,6 +345,11 @@ def _load_upright(src: str | os.PathLike[str], limits: Limits) -> _Loaded:
                 )
             src_format = im.format
             frames = getattr(im, "n_frames", 1)
+            if frames > 1 and src_format in ("GIF", "PNG", "WEBP"):
+                raise EngineError(
+                    "animation_unsupported",
+                    "Animated edits would discard frames. Inspect the original instead.",
+                )
             if frames > 1:
                 warnings.append(
                     f"frames_dropped: input has {frames} frames; only the first was used."
@@ -410,16 +466,24 @@ def convert_image(
     *,
     quality: int = DEFAULT_QUALITY,
     lossless: bool = False,
+    clean_hidden_rgb: bool = False,
     background: tuple[int, int, int] = (255, 255, 255),
     limits: Limits = DEFAULT_LIMITS,
 ) -> dict:
     """Convert ``src`` to ``target`` (jpeg/png/webp) as a *new* file in ``out`` (OutputDir).
 
     EXIF orientation is applied to the pixels; EXIF/XMP/GPS are not copied; the ICC profile
-    is kept. Animated inputs: only the first frame is converted (a warning says so).
+    is kept. Animated GIF, PNG and WebP inputs are refused.
     """
     _check_encode_args(target, quality)
     loaded = _load_upright(src, limits)
+    if clean_hidden_rgb:
+        if target != "png" or loaded.image.mode != "RGBA":
+            raise EngineError(
+                "invalid_argument", "Hidden colour repair requires RGBA input and PNG output."
+            )
+        zero = loaded.image.getchannel("A").point([255] + [0] * 255)
+        loaded.image.paste((0, 0, 0, 0), mask=zero)
     if (
         loaded.source_format == "JPEG"
         and target in ("png", "webp")

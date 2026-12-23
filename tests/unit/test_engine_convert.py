@@ -128,12 +128,12 @@ class ConvertTests(unittest.TestCase):
                     self.assertEqual(r["mode"], mode)
                 im.load()
 
-    def test_animated_gif_first_frame_with_warning(self):
+    def test_animated_gif_refused(self):
         frames = [Image.new("RGB", (6, 6), c) for c in ((255, 0, 0), (0, 255, 0), (0, 0, 255))]
         frames[0].save(self.src / "a.gif", save_all=True, append_images=frames[1:])
-        r, im = self.convert("a.gif", "png")
-        self.assertTrue(any(w.startswith("frames_dropped") for w in r["warnings"]))
-        self.assertEqual(getattr(im, "n_frames", 1), 1)
+        with self.assertRaises(EngineError) as caught:
+            self.convert("a.gif", "png")
+        self.assertEqual(caught.exception.code, "animation_unsupported")
 
     def test_source_never_modified(self):
         Image.new("RGB", (8, 8), (9, 9, 9)).save(self.src / "s.jpg", exif=_exif(orientation=3))

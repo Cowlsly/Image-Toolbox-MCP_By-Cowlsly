@@ -101,6 +101,13 @@ INSTRUCTIONS = (
 )
 
 
+class AssetTarget(BaseModel):
+    width: int | None = Field(default=None, gt=0)
+    height: int | None = Field(default=None, gt=0)
+    format: Literal["PNG", "JPEG", "WEBP", "GIF", "TIFF", "BMP", "MPO"] | None = None
+    require_transparency: bool = False
+
+
 class InspectResult(BaseModel):
     """Output schema of ``image_inspect`` (published to clients as ``outputSchema``)."""
 
@@ -109,6 +116,7 @@ class InspectResult(BaseModel):
     width: int
     height: int
     mode: str = Field(description="Pillow colour mode, e.g. RGB, RGBA, L.")
+    qa_receipt: dict[str, Any] | None = None
     has_alpha: bool
     frames: int = Field(description="Number of frames (>1 for animations).")
     file_bytes: int
@@ -416,14 +424,38 @@ def build_server(
                 description="Image path relative to the input folder, e.g. 'photos/cat.jpg'.",
             ),
         ],
+        quality_check: Annotated[
+            bool, Field(description="Measure alpha, edge and frame consistency.")
+        ] = False,
+        target: AssetTarget | None = None,
     ) -> InspectResult:
         try:
             real = root.resolve(path)
-            info = ops.inspect_image(real, limits)
+            info = (
+                ops.inspect_image(real, limits, quality_check=True)
+                if quality_check or target is not None
+                else ops.inspect_image(real, limits)
+            )
         except EngineError as err:
             # Log the code only; never the raw path (may contain personal names).
             log.info("image_inspect refused: %s", err.code)
             raise _tool_error(err) from None
+        if target is not None:
+            receipt = info["qa_receipt"]
+            checks = {
+                key: info[key] == value
+                for key, value in target.model_dump(exclude_none=True).items()
+                if key in ("width", "height", "format")
+            }
+            if target.require_transparency:
+                checks["transparency"] = all(
+                    frame["transparent_pixels"] + frame["partial_alpha_pixels"] > 0
+                    and frame["visible_bounds"] is not None
+                    for frame in receipt["frames"]
+                )
+            receipt["target"] = target.model_dump(exclude_none=True)
+            receipt["checks"] = checks
+            receipt["target_met"] = all(checks.values())
         log.info("image_inspect ok: %s %sx%s", info["format"], info["width"], info["height"])
         return InspectResult(path=root.display(real), **info)
 
@@ -436,7 +468,7 @@ def build_server(
             "folder; the original is never changed and existing files are never overwritten "
             "(a -1, -2 ... suffix is added). EXIF orientation is applied; EXIF/GPS metadata "
             "is removed. Transparency is filled with white for JPEG. Converting a JPEG to "
-            "PNG does not restore detail. Animated images: first frame only."
+            "PNG does not restore detail. Animated GIF, PNG and WebP edits are refused."
         ),
         annotations=ToolAnnotations(
             read_only_hint=False,
@@ -460,6 +492,9 @@ def build_server(
             Field(ge=1, le=100, description="JPEG/WebP quality 1-100 (ignored for PNG)."),
         ] = DEFAULT_QUALITY,
         lossless: Annotated[bool, Field(description="WebP only: lossless encoding.")] = False,
+        clean_hidden_rgb: Annotated[
+            bool, Field(description="Clear RGB only at zero alpha (RGBA to PNG).")
+        ] = False,
         output_name: Annotated[
             str | None,
             Field(
@@ -473,7 +508,14 @@ def build_server(
             real = root.resolve(path)
             stem = output_name if output_name is not None else default_stem(real)
             info = ops.convert_image(
-                real, format, out, stem, quality=quality, lossless=lossless, limits=limits
+                real,
+                format,
+                out,
+                stem,
+                quality=quality,
+                lossless=lossless,
+                clean_hidden_rgb=clean_hidden_rgb,
+                limits=limits,
             )
         except EngineError as err:
             log.info("image_convert refused: %s", err.code)
@@ -1112,30 +1154,32 @@ def build_server(
         records: list[dict] = []
         stopped: str | None = None
 
+        output_limits = dataclasses.replace(
+            limits, confine_to=str(out.path), max_file_bytes=512 * 1024 * 1024
+        )
+
         def process(src):
-            src_hash = sha256_file(src)
+            src_hash = sha256_file(src, limits)
             info = ops.run_one(operation, opts, src, out, limits)
-            info["output_sha256"] = sha256_file(info["output_file"])
+            info["output_sha256"] = sha256_file(info["output_file"], output_limits)
             info["source_sha256"] = src_hash
             return info
 
-        def output_exists(shown: str) -> bool:
-            # Shown paths are root-relative when the output folder is inside the root,
-            # otherwise a bare name in the output folder (see _display_output).
-            candidate = (root.path / shown) if "/" in shown else (out.path / shown)
-            try:
-                real = candidate.resolve(strict=True)
-            except OSError:
-                return False
-            return real.parent == out.path and real.is_file()
-
         def already_done(src, rel):
             prev = previous.get(rel)
-            if not prev or not output_exists(prev["output"]):
+            if not prev:
                 return None
-            if sha256_file(src) != prev["source_sha256"]:
+            shown = prev["output"]
+            candidate = (root.path / shown) if "/" in shown else (out.path / shown)
+            if candidate.parent != out.path or _display_output(root, candidate) != shown:
                 return None
-            return prev
+            try:
+                matches = sha256_file(candidate, output_limits) == prev.get("output_sha256")
+                if matches and sha256_file(src, limits) == prev["source_sha256"]:
+                    return prev
+            except (EngineError, OSError):
+                pass
+            return None
 
         async def process_with_retries(src):
             attempt = 0
