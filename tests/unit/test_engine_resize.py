@@ -192,12 +192,12 @@ class ResizeImageTests(unittest.TestCase):
             (r["output_file"].name, out.format, out.size), ("thumb.webp", "WEBP", (15, 10))
         )
 
-    def test_animated_first_frame_warning(self):
+    def test_animated_resize_refused(self):
         frames = [Image.new("RGB", (20, 20), c) for c in ((255, 0, 0), (0, 255, 0))]
         frames[0].save(self.src / "anim.gif", save_all=True, append_images=frames[1:])
-        r, out = self.resize("anim.gif", width=10)
-        self.assertTrue(any(w.startswith("frames_dropped") for w in r["warnings"]))
-        self.assertEqual(out.format, "PNG")
+        with self.assertRaises(EngineError) as caught:
+            self.resize("anim.gif", width=10)
+        self.assertEqual(caught.exception.code, "animation_unsupported")
 
     def test_source_unchanged(self):
         Image.new("RGB", (50, 50), (9, 9, 9)).save(self.src / "s.png")

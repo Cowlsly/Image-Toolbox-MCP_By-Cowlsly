@@ -2,6 +2,21 @@
 
 Newest entry first. Each run: what was done, test evidence, blockers, next action. No secrets or personal data here.
 
+## AssetProof review checkpoint, 23 December 2026
+
+0.10.0rc1 is PARTIAL pending physical Termux and client evidence. The 0.9.0 notes below are historical. The review build preserves all eleven tools. See [release notes and compatibility matrix](releases/assetproof-0.10.0rc1.md) and [reproducible bundle checksums](releases/assetproof-0.10.0rc1.sha256). Tested on Linux x86_64, Python 3.12.16, MCP 2.4.1, Pillow 13.0.0, Ruff 0.16.8.
+
+```sh
+PYTHONPATH=src python -Werror::ResourceWarning -m unittest discover -s tests -t .
+ruff check src tests scripts && ruff format --check src tests scripts
+node --check demo/bench.js
+python scripts/build_review_kit.py
+python -m pip install --no-deps --force-reinstall dist/*.whl
+imagetoolbox-mcp --self-test
+```
+
+237 tests passed, lint and format passed, and the installed wheel passed 24 checks outside the source directory. Two kit builds produced identical SHA-256 digests. Build with setuptools 84.2.1 and wheel 0.48.0. Upload/hosting, macOS/Windows reruns, physical Android installation and two real client checks are unverified. The release owner must approve publication after device evidence.
+
 ## Current snapshot
 
 **1 November verification:** PR #2's portability repair and PR #1's complete 0.9.0 feature set are merged into `root` at `bc0e644a370672736559343ac2541e6ca663500f`. The integrated file tree was checked against the tested feature head. All seven CI jobs passed on that head: Ubuntu Python 3.10–3.13, macOS/Windows Python 3.13, and lint. Local ResourceWarning-strict suite: 234 tests; fresh installed wheel: 24 self-test checks. This is a release candidate, not a phone-tested or published release.
